@@ -1,0 +1,192 @@
+/* Checkbox Actions — checkbox statuses.
+   - [-] cancelled: greyed out, struck through, minus sign in the box
+   - [.] scheduled within scope: blue dot in the box — the task is
+         placed (e.g. a weekly task already put on a day this week)
+   - [>] rescheduled: amber arrow in the box — postponed out of the
+         current scope (e.g. pushed to a later week)
+   - [<] unscheduled: teal u-turn arrow in the box — was placed in
+         a narrower scope (e.g. a specific day), not finished, and
+         returned up to the enclosing scope (e.g. back to the week)
+   Works in Live Preview and Reading view (Obsidian sets data-task
+   on the <li> from the character inside the brackets).
+   The glyphs are SVG masks (same technique Obsidian uses for its
+   own checkmark), so they render dead-center at any font or zoom. */
+
+/* --- Cancelled: - [-] --- */
+.markdown-source-view.mod-cm6 .HyperMD-task-line[data-task="-"],
+.markdown-preview-view li[data-task="-"] {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task="-"],
+.markdown-preview-view li[data-task="-"] > input[type="checkbox"],
+.markdown-preview-view li[data-task="-"] > p > input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--text-faint);
+  border-color: var(--text-faint);
+  position: relative;
+}
+
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task="-"]::after,
+.markdown-preview-view li[data-task="-"] > input[type="checkbox"]::after,
+.markdown-preview-view li[data-task="-"] > p > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  background-color: var(--background-primary);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='6.75' width='12' height='2.5' rx='1.25' fill='black'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='6.75' width='12' height='2.5' rx='1.25' fill='black'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+/* --- Scheduled within scope: - [.] --- */
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task="."],
+.markdown-preview-view li[data-task="."] > input[type="checkbox"],
+.markdown-preview-view li[data-task="."] > p > input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--color-blue, #4a7dd4);
+  border-color: var(--color-blue, #4a7dd4);
+  position: relative;
+}
+
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task="."]::after,
+.markdown-preview-view li[data-task="."] > input[type="checkbox"]::after,
+.markdown-preview-view li[data-task="."] > p > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  background-color: var(--background-primary);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.5' fill='black'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.5' fill='black'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+/* --- Unscheduled (returned to enclosing scope): - [<] --- */
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task="<"],
+.markdown-preview-view li[data-task="<"] > input[type="checkbox"],
+.markdown-preview-view li[data-task="<"] > p > input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--color-cyan, #2596a8);
+  border-color: var(--color-cyan, #2596a8);
+  position: relative;
+}
+
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task="<"]::after,
+.markdown-preview-view li[data-task="<"] > input[type="checkbox"]::after,
+.markdown-preview-view li[data-task="<"] > p > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  background-color: var(--background-primary);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 2.5 2.5 6 6 9.5M2.5 6H10a3.5 3.5 0 0 1 0 7H8' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 2.5 2.5 6 6 9.5M2.5 6H10a3.5 3.5 0 0 1 0 7H8' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+/* --- Rescheduled: - [>] --- */
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task=">"],
+.markdown-preview-view li[data-task=">"] > input[type="checkbox"],
+.markdown-preview-view li[data-task=">"] > p > input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--color-orange, #e9973f);
+  border-color: var(--color-orange, #e9973f);
+  position: relative;
+}
+
+.markdown-source-view.mod-cm6 input[type="checkbox"][data-task=">"]::after,
+.markdown-preview-view li[data-task=">"] > input[type="checkbox"]::after,
+.markdown-preview-view li[data-task=">"] > p > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  background-color: var(--background-primary);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 8h10.5M8.5 3.5 13 8l-4.5 4.5' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 8h10.5M8.5 3.5 13 8l-4.5 4.5' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+/* --- Checkbox Actions: in Live Preview the plugin handles checkbox clicks
+   (done toggle, or the actions menu). Reading view has no editor to act in,
+   so clicks on [.] [>] [<] are disabled there to keep notes in sync. --- */
+.markdown-preview-view li[data-task="."] > input[type="checkbox"],
+.markdown-preview-view li[data-task=">"] > input[type="checkbox"],
+.markdown-preview-view li[data-task="<"] > input[type="checkbox"],
+.markdown-preview-view li[data-task="."] > p > input[type="checkbox"],
+.markdown-preview-view li[data-task=">"] > p > input[type="checkbox"],
+.markdown-preview-view li[data-task="<"] > p > input[type="checkbox"] {
+  pointer-events: none;
+  cursor: default;
+}
+
+/* --- Checkbox Actions: backlinks ("-> [[note]]") show as a tag-shaped pill,
+   tinted with its task's checkbox color. In Live Preview the raw text comes
+   back while the cursor is in or next to it. --- */
+.ca-pill,
+.markdown-preview-view a.internal-link.ca-pill {
+  --ca-color: var(--text-muted);
+  display: inline-block;
+  background-color: color-mix(in srgb, var(--ca-color) 15%, transparent);
+  color: var(--ca-color);
+  border: none;
+  border-radius: var(--tag-radius);
+  padding: var(--tag-padding-y) var(--tag-padding-x);
+  font-size: var(--tag-size);
+  font-weight: var(--tag-weight);
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+.ca-pill:hover,
+.markdown-preview-view a.internal-link.ca-pill:hover {
+  background-color: color-mix(in srgb, var(--ca-color) 25%, transparent);
+  color: var(--ca-color);
+}
+.ca-pill[data-task="."] { --ca-color: var(--color-blue, #4a7dd4); }
+.ca-pill[data-task=">"] { --ca-color: var(--color-orange, #e9973f); }
+.ca-pill[data-task="<"] { --ca-color: var(--color-cyan, #2596a8); }
+.ca-pill-arrow {
+  margin-right: 0.3em;
+  opacity: 0.8;
+}
