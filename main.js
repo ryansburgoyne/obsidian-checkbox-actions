@@ -184,7 +184,6 @@ module.exports = class CheckboxActions extends Plugin {
     const ctx = this.contextFor(hit.file);
     for (const [k, title, icon] of items) {
       // Hide actions this note can't do, unless the task already has that state (so it can be undone).
-      if (ctx && (k === '.' || k === 'pick') && !ctx.finer && s !== '.') continue;
       if (ctx && k === 'pick' && !ctx.finer) continue;
       if (ctx && k === '<' && !ctx.coarser && s !== '<') continue;
       menu.addItem((i) => {
@@ -241,12 +240,8 @@ module.exports = class CheckboxActions extends Plugin {
     }
     if (!changes.length) return;
 
-    // A day has nothing inside it to schedule into, and the top period nothing to unschedule to.
-    // (Already-marked tasks can still be toggled off.)
-    if (ctx && !ctx.finer && changes.some(([t, n]) => n === '.' && t.prev !== '.')) {
-      new Notice(`Can't schedule from a ${ctx.scope.key} note: nothing is inside it`);
-      return;
-    }
+    // The top period has nothing to unschedule to. (Already-marked tasks can still be toggled off.)
+    // In the smallest period (a day), [.] is just a marker meaning "working on it".
     if (ctx && !ctx.coarser && changes.some(([t, n]) => n === '<' && t.prev !== '<')) {
       new Notice(`Can't unschedule from a ${ctx.scope.key} note: nothing encloses it`);
       return;
@@ -355,7 +350,7 @@ module.exports = class CheckboxActions extends Plugin {
   async enter(ctx, t, n, when) {
     const label = (sc, d) => d.format(sc.format).split('/').pop();
     if (n === '.') {
-      if (!ctx.finer) return { msg: 'Nothing is enclosed by this note, so only the marker changed' };
+      if (!ctx.finer) return null; // a day's [.] means "working on it": marker only
       await this.copyTo(ctx.finer, when, t);
       return { msg: `Scheduled → ${label(ctx.finer, when)}` };
     }
