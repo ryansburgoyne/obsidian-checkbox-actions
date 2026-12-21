@@ -323,9 +323,9 @@ module.exports = class CheckboxActions extends Plugin {
       if (f) await (t.appended
         ? this.removeOpen(f, t.text)
         : this.setStatus(f, t.text, ' ', '.', this.settings.links ? linkTo(ctx.scope, ctx.date) : undefined));
-    } else if (t.prev === 'x' && ctx.coarser && this.settings.syncDone) {
+    } else if ((t.prev === 'x' || t.prev === '-') && ctx.coarser && this.settings.syncDone) {
       const f = this.fileFor(ctx.coarser, ctx.date);
-      if (f) await this.setStatus(f, t.text, 'x', '.');
+      if (f) await this.setStatus(f, t.text, t.prev, '.');
     }
   }
 
@@ -350,9 +350,10 @@ module.exports = class CheckboxActions extends Plugin {
       if (!(await this.setStatus(f, t.text, '.', ' ', ''))) appended = await this.copyTo(ctx.coarser, ctx.date, t);
       return { msg: `Unscheduled → ${label(ctx.coarser, ctx.date)}`, appended };
     }
-    if (n === 'x' && ctx.coarser && this.settings.syncDone) {
+    // Done and canceled carry up to the task this one was scheduled from.
+    if ((n === 'x' || n === '-') && ctx.coarser && this.settings.syncDone) {
       const f = this.fileFor(ctx.coarser, ctx.date);
-      if (f) await this.setStatus(f, t.text, '.', 'x');
+      if (f) await this.setStatus(f, t.text, '.', n);
     }
     return null;
   }
@@ -699,8 +700,8 @@ class SettingsTab extends PluginSettingTab {
       .setDesc('Scheduling, postponing or unscheduling adds "-> [[note]]" to the original task.')
       .addToggle((t) => t.setValue(s.links).onChange((v) => { s.links = v; save(); }));
     new Setting(c)
-      .setName('Sync done upward')
-      .setDesc('Completing a task in a daily note also completes its [.] in the weekly note.')
+      .setName('Sync done and canceled upward')
+      .setDesc('Completing or canceling a task in a daily note does the same to its [.] in the weekly note.')
       .addToggle((t) => t.setValue(s.syncDone).onChange((v) => { s.syncDone = v; save(); }));
   }
 }

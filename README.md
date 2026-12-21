@@ -19,7 +19,7 @@ A checkbox vocabulary for [Periodic Notes](https://github.com/liamcain/obsidian-
 | **Schedule** | `[.]` | Copies the task into the enclosed period: a weekly task goes to today (or the week's first day), a monthly task to this week. **Schedule to…** lets you pick the day. |
 | **Postpone** | `[>]` | Copies the task into the next period of the same kind: tomorrow, next week, next month. |
 | **Unschedule** | `[<]` | Sends a task back up: the enclosing week's `[.]` becomes `[ ]` again (or the task is added to the week if it wasn't there). |
-| **Cancel** | `[-]` | Just the marker. |
+| **Cancel** | `[-]` | If the task came from the week, the week's `[.]` becomes `[-]` too. |
 | **Clear** | `[ ]` | Returns any task to open and undoes whatever its state had caused. |
 
 Every action is a toggle: run it again to take it back. Leaving a state undoes its side effect — the untouched copy in tomorrow's note is removed, the week's marker is restored, the link goes away.
@@ -52,7 +52,7 @@ The plugin ships styles for the custom markers: a blue dot for `[.]`, an orange 
 - **Insert under heading** — put copied tasks at the end of a section (e.g. "Tasks") instead of the end of the note.
 - **Skip weekends when postponing a day** — Friday postpones to Monday.
 - **Link to where tasks went** — the `-> [[note]]` backlinks.
-- **Sync done upward** — completing a daily task completes its `[.]` in the week.
+- **Sync done and canceled upward** — completing or canceling a daily task does the same to its `[.]` in the week.
 
 ## Installing
 
