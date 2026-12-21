@@ -181,7 +181,12 @@ module.exports = class CheckboxActions extends Plugin {
       ['<', 'Unschedule', 'undo-2'],
       ['-', 'Cancel', 'minus'],
     ];
+    const ctx = this.contextFor(hit.file);
     for (const [k, title, icon] of items) {
+      // Hide actions this note can't do, unless the task already has that state (so it can be undone).
+      if (ctx && (k === '.' || k === 'pick') && !ctx.finer && s !== '.') continue;
+      if (ctx && k === 'pick' && !ctx.finer) continue;
+      if (ctx && k === '<' && !ctx.coarser && s !== '<') continue;
       menu.addItem((i) => {
         i.setTitle(title).setIcon(icon).onClick(() => (k === 'pick' ? go('.', { pick: true }) : go(k)));
         if (k === s && i.setChecked) i.setChecked(true);
@@ -196,13 +201,18 @@ module.exports = class CheckboxActions extends Plugin {
 
   // ---------- main flow ----------
 
-  async run(editor, file, target, opts = {}) {
+  // Which periodic note a file is, with the periods just inside and outside it.
+  contextFor(file) {
     const scopes = this.getScopes();
     const here = file && this.identify(file, scopes);
-    const ctx = here && Object.assign(here, {
+    return here && Object.assign(here, {
       finer: scopes[scopes.indexOf(here.scope) + 1],
       coarser: scopes[scopes.indexOf(here.scope) - 1],
     });
+  }
+
+  async run(editor, file, target, opts = {}) {
+    const ctx = this.contextFor(file);
 
     const from = opts.lines ? opts.lines[0] : editor.getCursor('from').line;
     const to = opts.lines ? opts.lines[1] : editor.getCursor('to').line;
@@ -230,6 +240,17 @@ module.exports = class CheckboxActions extends Plugin {
         : tasks.filter((t) => t.prev === target).map((t) => [t, ' ']);
     }
     if (!changes.length) return;
+
+    // A day has nothing inside it to schedule into, and the top period nothing to unschedule to.
+    // (Already-marked tasks can still be toggled off.)
+    if (ctx && !ctx.finer && changes.some(([t, n]) => n === '.' && t.prev !== '.')) {
+      new Notice(`Can't schedule from a ${ctx.scope.key} note: nothing is inside it`);
+      return;
+    }
+    if (ctx && !ctx.coarser && changes.some(([t, n]) => n === '<' && t.prev !== '<')) {
+      new Notice(`Can't unschedule from a ${ctx.scope.key} note: nothing encloses it`);
+      return;
+    }
 
     let when = null;
     if (ctx && ctx.finer && changes.some(([, n]) => n === '.')) {
