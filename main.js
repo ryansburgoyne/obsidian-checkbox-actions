@@ -39,6 +39,28 @@ const stripLink = (s) => s.replace(LINK_RE, '');
 const taskText = (m) => stripLink(m[3].slice(1)).trim();
 const linkTo = (sc, d) => ` -> [[${d.format(sc.format).split('/').pop()}]]`;
 
+// Subtasks: open ones go wherever their task goes; finished ones ([x], [-]) stay where they were done.
+// `kids` are the lines under a task; they're dedented by the task's indent and grouped into subtrees.
+function groupKids(kids, parentIndent) {
+  const ded = kids.map((l) => l.slice(Math.min(parentIndent, indentOf(l))));
+  if (!ded.length) return [];
+  const min = Math.min(...ded.map(indentOf));
+  const out = [];
+  ded.forEach((l, i) => {
+    if (!out.length || indentOf(l) <= min) out.push({ start: i, end: i + 1, lines: [l] });
+    else { const g = out[out.length - 1]; g.end = i + 1; g.lines.push(l); }
+  });
+  return out;
+}
+const isFinished = (g) => { const m = g.lines[0].match(TASK_RE); return !!m && (m[2] === 'x' || m[2] === '-'); };
+const subtreeEnd = (lines, i) => {
+  const ind = indentOf(lines[i]);
+  let j = i + 1;
+  while (j < lines.length && lines[j].trim() && indentOf(lines[j]) > ind) j++;
+  return j;
+};
+const indentStr = (l) => l.match(/^\s*/)[0];
+
 const DEFAULTS = { heading: '', skipWeekends: false, syncDone: true, links: true };
 
 // Coarse to fine. `pn` = setting keys in Periodic Notes v0.x / v1 beta.
@@ -102,16 +124,20 @@ module.exports = class CheckboxActions extends Plugin {
     }
   }
 
-  // Re-run an action's side effects backwards (undo) or forwards (redo).
+  // Re-run an action's side effects backwards (undo) or forwards (redo). The editor's own history
+  // restores this note (markers, links, subtasks); this redoes the other notes to match.
   async replay(rec, backwards) {
     if (!rec.ctx) return;
     for (const c of rec.changes) {
-      const [a, b] = backwards ? [c.next, c.prev] : [c.prev, c.next];
       try {
-        await this.leave(rec.ctx, Object.assign({}, c.t, { prev: a, appended: c.appended }));
-        const when = (backwards ? c.whenPrev : c.whenNext)
-          || (b === '.' && rec.ctx.finer ? this.defaultScheduled(rec.ctx) : null);
-        await this.enter(rec.ctx, c.t, b, when);
+        if (backwards) {
+          await this.leave(rec.ctx, Object.assign({}, c.t, { prev: c.next, appended: c.appended }), { expect: c.sent });
+          const when = c.whenPrev || (c.prev === '.' && rec.ctx.finer ? this.defaultScheduled(rec.ctx) : null);
+          await this.enter(rec.ctx, c.t, c.prev, when, c.returned);
+        } else {
+          await this.leave(rec.ctx, Object.assign({}, c.t, { prev: c.prev, appended: false }), { expect: c.returned });
+          await this.enter(rec.ctx, c.t, c.next, c.whenNext, c.sent);
+        }
       } catch (e) {
         console.error(e);
       }
@@ -216,9 +242,24 @@ module.exports = class CheckboxActions extends Plugin {
     const from = opts.lines ? opts.lines[0] : editor.getCursor('from').line;
     const to = opts.lines ? opts.lines[1] : editor.getCursor('to').line;
     const tasks = [];
+    let skipUntil = -1;
     for (let l = from; l <= to; l++) {
-      const m = editor.getLine(l).match(TASK_RE);
-      if (m) tasks.push({ line: l, ch: m[1].length, prev: m[2], rest: m[3], text: taskText(m), block: this.blockAt(editor, l) });
+      if (l < skipUntil) continue;
+      const line = editor.getLine(l);
+      const m = line.match(TASK_RE);
+      if (!m) continue;
+      const kids = [];
+      let end = l + 1;
+      while (end < editor.lineCount()) {
+        const k = editor.getLine(end);
+        if (!k.trim() || indentOf(k) <= indentOf(line)) break;
+        kids.push(k);
+        end++;
+      }
+      tasks.push({ line: l, ch: m[1].length, prev: m[2], rest: m[3], text: taskText(m), parentLine: line, end, kids });
+      // Subtasks travel with their task, so in a bulk selection they aren't acted on separately
+      // (except done/cancel, where marking each line is the point).
+      if (target !== 'x' && target !== '-') skipUntil = end;
     }
     if (!tasks.length) { new Notice('No task here'); return; }
 
@@ -238,6 +279,7 @@ module.exports = class CheckboxActions extends Plugin {
         ? open.map((t) => [t, target])
         : tasks.filter((t) => t.prev === target).map((t) => [t, ' ']);
     }
+    changes = changes.filter(([t, n]) => t.prev !== n || opts.pick);
     if (!changes.length) return;
 
     // The top period has nothing to unschedule to. (Already-marked tasks can still be toggled off.)
@@ -253,28 +295,59 @@ module.exports = class CheckboxActions extends Plugin {
       if (!when) return;
     }
 
-    // The record rides along in the undo history; side effects fill in details below.
-    const rec = {
-      ctx,
-      changes: changes
-        .filter(([t, n]) => t.prev !== n || opts.pick)
-        .map(([t, n]) => ({ t, prev: t.prev, next: n, whenPrev: null, whenNext: n === '.' ? when : null, appended: false })),
-    };
+    const moves = (n) => !!ctx && ((n === '.' && !!ctx.finer) || n === '>' || (n === '<' && !!ctx.coarser));
+    const items = changes.map(([t, n]) => {
+      const groups = groupKids(t.kids, indentOf(t.parentLine));
+      return {
+        t, prev: t.prev, next: n, whenPrev: null, whenNext: n === '.' ? when : null, appended: false,
+        // Open subtasks leaving this note with their task (line ranges in this note).
+        movedOut: moves(n) ? groups.filter((g) => !isFinished(g)) : [],
+        returned: [], // subtasks coming back from the note the task is leaving
+        sent: [],     // subtasks sent to the note the task is entering
+        insertHere: [],
+      };
+    });
 
-    // All markers and links in one transaction = one undo step, however many tasks.
-    this.setMarkers(editor, changes, ctx && rec.changes.length ? rec : null, ctx, when);
+    // 1. Take the task back from wherever its old state put it, collecting subtasks that come back.
+    if (ctx) {
+      for (const c of items) {
+        try {
+          const r = await this.leave(ctx, c.t);
+          if (c.prev === '.' && r.found) c.whenPrev = r.found; // so undo can put it back where it was
+          c.returned = r.children;
+        } catch (e) {
+          console.error(e);
+          new Notice('Checkbox Actions: ' + e.message);
+        }
+      }
+    }
+    for (const c of items) {
+      if (moves(c.next)) c.sent = c.movedOut.flatMap((g) => g.lines).concat(c.returned);
+      else c.insertHere = c.returned;
+    }
 
-    if (!ctx) {
-      if (changes.some(([, n]) => '.><'.includes(n))) new Notice('Not a periodic note, so only the marker changed');
+    // 2. This note: markers, links and subtasks in one transaction = one undo step.
+    const rec = ctx ? { ctx, changes: items } : null;
+    try {
+      this.applyHere(editor, items, rec, ctx, when);
+    } catch (e) {
+      console.error(e);
+      new Notice('Checkbox Actions: ' + e.message);
+      // Put back anything step 1 took from other notes.
+      if (ctx) for (const c of items) await this.enter(ctx, c.t, c.prev, c.whenPrev, c.returned).catch(() => {});
       return;
     }
 
+    if (!ctx) {
+      if (items.some((c) => '.><'.includes(c.next))) new Notice('Not a periodic note, so only the marker changed');
+      return;
+    }
+
+    // 3. Carry the task (with its open subtasks) to wherever its new state puts it.
     const messages = new Set();
-    for (const c of rec.changes) {
+    for (const c of items) {
       try {
-        const found = await this.leave(ctx, c.t);
-        if (c.prev === '.' && found) c.whenPrev = found; // so undo can put it back where it was
-        const res = await this.enter(ctx, c.t, c.next, c.whenNext);
+        const res = await this.enter(ctx, c.t, c.next, c.whenNext, c.sent);
         if (res && res.appended) c.appended = true;
         if (res && res.msg) messages.add(res.msg);
       } catch (e) {
@@ -294,20 +367,39 @@ module.exports = class CheckboxActions extends Plugin {
     return '';
   }
 
-  setMarkers(editor, changes, rec, ctx, when) {
-    // Each edit replaces "<status>]rest" with the new status and the rest minus any old link plus the new one.
-    const edits = [];
-    for (const [t, n] of changes) {
-      const tail = n + stripLink(t.rest) + this.linkFor(ctx, n, when);
-      if (tail !== t.prev + t.rest) edits.push({ t, tail });
+  applyHere(editor, items, rec, ctx, when) {
+    const lineCount = editor.lineCount();
+    const start = (l) => editor.posToOffset({ line: l, ch: 0 });
+    const endOf = (l) => editor.posToOffset({ line: l, ch: editor.getLine(l).length });
+    const docEnd = endOf(lineCount - 1);
+    const specs = [];
+    for (const c of items) {
+      const t = c.t;
+      if (editor.getLine(t.line) !== t.parentLine) throw new Error('The note changed while acting on it; try again');
+      // Marker and link.
+      const tail = c.next + stripLink(t.rest) + this.linkFor(ctx, c.next, when);
+      if (tail !== t.prev + t.rest) specs.push({ from: start(t.line) + t.ch, to: endOf(t.line), insert: tail });
+      // Open subtasks leaving with the task: delete their lines (merging adjacent subtrees).
+      const ranges = [];
+      for (const g of c.movedOut) {
+        const a = t.line + 1 + g.start, b = t.line + 1 + g.end; // [a, b) lines
+        const last = ranges[ranges.length - 1];
+        if (last && last[1] === a) last[1] = b; else ranges.push([a, b]);
+      }
+      for (const [a, b] of ranges) {
+        if (b < lineCount) specs.push({ from: start(a), to: start(b), insert: '' });
+        else specs.push({ from: start(a) - 1, to: docEnd, insert: '' }); // at the end: take the preceding newline
+      }
+      // Subtasks coming back: add them at the end of the task's subtree.
+      if (c.insertHere.length) {
+        const text = c.insertHere.map((l) => indentStr(t.parentLine) + l).join('\n');
+        if (t.end < lineCount) specs.push({ from: start(t.end), to: start(t.end), insert: text + '\n' });
+        else specs.push({ from: docEnd, to: docEnd, insert: '\n' + text });
+      }
     }
+    specs.sort((x, y) => x.from - y.from || x.to - y.to);
     const view = editor.cm;
     if (CM && view && view.dispatch) {
-      const doc = view.state.doc;
-      const specs = edits.map(({ t, tail }) => {
-        const line = doc.line(t.line + 1);
-        return { from: line.from + t.ch, to: line.to, insert: tail };
-      });
       if (!specs.length && !rec) return;
       view.dispatch({
         changes: specs,
@@ -317,53 +409,64 @@ module.exports = class CheckboxActions extends Plugin {
       });
       return;
     }
-    for (const { t, tail } of edits) {
-      editor.replaceRange(tail, { line: t.line, ch: t.ch }, { line: t.line, ch: editor.getLine(t.line).length });
+    if (specs.length) {
+      editor.transaction({
+        changes: specs.map((x) => ({ from: editor.offsetToPos(x.from), to: editor.offsetToPos(x.to), text: x.insert })),
+      });
     }
   }
 
   // Undo the side effect of the state a task is leaving.
-  // Returns the period the task was found in, for [.].
-  async leave(ctx, t) {
+  // Returns { found, children }: the period a [.] copy was found in, and subtasks that come back with it.
+  // `expect` (used by undo/redo) names exactly which subtasks to take back from the enclosing note.
+  async leave(ctx, t, opts = {}) {
+    const none = { found: null, children: [] };
     if (t.prev === '.' && ctx.finer) {
       for (const d of this.periodsIn(ctx)) {
         const f = this.fileFor(ctx.finer, d);
-        if (f && await this.removeOpen(f, t.text)) return d.clone().startOf(ctx.finer.startUnit);
+        const kids = f && await this.removeOpen(f, t.text);
+        if (kids) return { found: d.clone().startOf(ctx.finer.startUnit), children: kids };
       }
     } else if (t.prev === '>') {
       const f = this.fileFor(ctx.scope, this.nextPeriod(ctx));
-      if (f) await this.removeOpen(f, t.text);
+      const kids = f && await this.removeOpen(f, t.text);
+      if (kids) return { found: null, children: kids };
     } else if (t.prev === '<' && ctx.coarser) {
       const f = this.fileFor(ctx.coarser, ctx.date);
-      // If unscheduling had to add the task to the week, take it back out; otherwise re-mark it [.].
-      if (f) await (t.appended
-        ? this.removeOpen(f, t.text)
-        : this.setStatus(f, t.text, ' ', '.', this.settings.links ? linkTo(ctx.scope, ctx.date) : undefined));
+      if (!f) return none;
+      // If unscheduling had to add the task to the week, take it back out; otherwise re-mark it [.]
+      // and bring its open subtasks back down with it.
+      if (t.appended) return { found: null, children: (await this.removeOpen(f, t.text)) || [] };
+      const kids = await this.takeChildren(f, t.text, ' ', opts.expect);
+      await this.setStatus(f, t.text, ' ', '.', this.settings.links ? linkTo(ctx.scope, ctx.date) : undefined);
+      return { found: null, children: kids };
     } else if ((t.prev === 'x' || t.prev === '-') && ctx.coarser && this.settings.syncDone) {
       const f = this.fileFor(ctx.coarser, ctx.date);
       if (f) await this.setStatus(f, t.text, t.prev, '.');
     }
+    return none;
   }
 
-  // Perform the side effect of the state a task is entering.
+  // Perform the side effect of the state a task is entering, carrying `children` (open subtasks) along.
   // Returns { msg, appended } or null.
-  async enter(ctx, t, n, when) {
+  async enter(ctx, t, n, when, children = []) {
     const label = (sc, d) => d.format(sc.format).split('/').pop();
     if (n === '.') {
       if (!ctx.finer) return null; // a day's [.] means "working on it": marker only
-      await this.copyTo(ctx.finer, when, t);
+      await this.copyTo(ctx.finer, when, t, children);
       return { msg: `Scheduled → ${label(ctx.finer, when)}` };
     }
     if (n === '>') {
       const d = this.nextPeriod(ctx);
-      await this.copyTo(ctx.scope, d, t);
+      await this.copyTo(ctx.scope, d, t, children);
       return { msg: `Postponed → ${label(ctx.scope, d)}` };
     }
     if (n === '<') {
       if (!ctx.coarser) return { msg: 'Nothing encloses this note, so only the marker changed' };
       const f = await this.ensureFile(ctx.coarser, ctx.date);
       let appended = false;
-      if (!(await this.setStatus(f, t.text, '.', ' ', ''))) appended = await this.copyTo(ctx.coarser, ctx.date, t);
+      if (await this.setStatus(f, t.text, '.', ' ', '')) await this.addChildren(f, t.text, ' ', children);
+      else appended = await this.copyTo(ctx.coarser, ctx.date, t, children);
       return { msg: `Unscheduled → ${label(ctx.coarser, ctx.date)}`, appended };
     }
     // Done and canceled carry up to the task this one was scheduled from.
@@ -503,21 +606,56 @@ module.exports = class CheckboxActions extends Plugin {
     return this.app.vault.create(path, content);
   }
 
-  async copyTo(sc, date, t) {
+  // Copy a task (as open, without its link) plus `children` into a note. If an open copy is
+  // already there, the children join it instead. Returns true if a new copy was added.
+  async copyTo(sc, date, t, children = []) {
     const f = await this.ensureFile(sc, date);
-    const block = t.block.slice();
-    block[0] = block[0].replace(TASK_RE, (_, a, s, b) => a + ' ' + stripLink(b));
+    const parent = t.parentLine.slice(indentOf(t.parentLine)).replace(TASK_RE, (_, a, s, b) => a + ' ' + stripLink(b));
     let inserted = false;
     await this.app.vault.process(f, (data) => {
-      const exists = data.split('\n').some((l) => {
-        const m = l.match(TASK_RE);
-        return m && m[2] === ' ' && taskText(m) === t.text;
-      });
-      if (exists) return data;
+      const lines = data.split('\n');
+      const i = lines.findIndex((l) => { const m = l.match(TASK_RE); return m && m[2] === ' ' && taskText(m) === t.text; });
+      if (i >= 0) {
+        if (!children.length) return data;
+        lines.splice(subtreeEnd(lines, i), 0, ...children.map((l) => indentStr(lines[i]) + l));
+        return lines.join('\n');
+      }
       inserted = true;
-      return this.insert(data, block);
+      return this.insert(data, [parent, ...children]);
     });
     return inserted;
+  }
+
+  // Add subtasks to the end of a task's subtree in a note.
+  async addChildren(f, text, status, children) {
+    if (!children.length) return;
+    await this.app.vault.process(f, (data) => {
+      const lines = data.split('\n');
+      const i = lines.findIndex((l) => { const m = l.match(TASK_RE); return m && m[2] === status && taskText(m) === text; });
+      if (i < 0) return data;
+      lines.splice(subtreeEnd(lines, i), 0, ...children.map((l) => indentStr(lines[i]) + l));
+      return lines.join('\n');
+    });
+  }
+
+  // Remove subtasks from a task in a note and return them (dedented): the ones named in `expect`,
+  // or else every open one.
+  async takeChildren(f, text, status, expect) {
+    let taken = [];
+    await this.app.vault.process(f, (data) => {
+      const lines = data.split('\n');
+      const i = lines.findIndex((l) => { const m = l.match(TASK_RE); return m && m[2] === status && taskText(m) === text; });
+      if (i < 0) return data;
+      const j = subtreeEnd(lines, i);
+      const groups = groupKids(lines.slice(i + 1, j), indentOf(lines[i]));
+      const want = expect && new Set(groupKids(expect, 0).map((g) => g.lines[0].trim()));
+      const pick = groups.filter((g) => (want ? want.has(g.lines[0].trim()) : !isFinished(g)));
+      if (!pick.length) return data;
+      taken = pick.flatMap((g) => g.lines);
+      for (const g of pick.slice().reverse()) lines.splice(i + 1 + g.start, g.end - g.start);
+      return lines.join('\n');
+    });
+    return taken;
   }
 
   // `link`: undefined keeps the line's link, '' removes it, a string replaces it.
@@ -538,38 +676,24 @@ module.exports = class CheckboxActions extends Plugin {
     return hit;
   }
 
-  // Remove an untouched (still open) copy of a task, with its children.
+  // Remove an untouched (still open) copy of a task with its subtree. Returns its subtasks
+  // (dedented), or null if there was no open copy.
   async removeOpen(f, text) {
-    let hit = false;
+    let kids = null;
     await this.app.vault.process(f, (data) => {
       const lines = data.split('\n');
       for (let i = 0; i < lines.length; i++) {
         const m = lines[i].match(TASK_RE);
         if (m && m[2] === ' ' && taskText(m) === text) {
-          const ind = indentOf(lines[i]);
-          let j = i + 1;
-          while (j < lines.length && lines[j].trim() && indentOf(lines[j]) > ind) j++;
+          const j = subtreeEnd(lines, i);
+          kids = lines.slice(i + 1, j).map((l) => l.slice(Math.min(indentOf(lines[i]), indentOf(l))));
           lines.splice(i, j - i);
-          hit = true;
           break;
         }
       }
-      return hit ? lines.join('\n') : data;
+      return kids ? lines.join('\n') : data;
     });
-    return hit;
-  }
-
-  // The task line plus its indented children, dedented so the task sits at column 0.
-  blockAt(editor, line) {
-    const first = editor.getLine(line);
-    const ind = indentOf(first);
-    const out = [first];
-    for (let l = line + 1; l < editor.lineCount(); l++) {
-      const s = editor.getLine(l);
-      if (!s.trim() || indentOf(s) <= ind) break;
-      out.push(s);
-    }
-    return out.map((s) => s.slice(Math.min(ind, indentOf(s))));
+    return kids;
   }
 
   // Insert at the end of the configured section, or the end of the note.

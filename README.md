@@ -24,14 +24,16 @@ A checkbox vocabulary for [Periodic Notes](https://github.com/liamcain/obsidian-
 
 Every action is a toggle: run it again to take it back. Leaving a state undoes its side effect — the untouched copy in tomorrow's note is removed, the week's marker is restored, the link goes away.
 
-Subtasks travel with their parent. Copies go at the end of the note, or under a heading you choose.
+**Subtasks move with their task, so they never exist in two places.** Open subtasks go wherever the task goes; finished ones (`[x]`, `[-]`) stay where they were done, as a record. Scheduling a weekly task moves its open steps to the day; postponing moves the remaining steps to tomorrow and leaves today's finished ones under today's `[>]`; unscheduling brings the open steps back up to the week. Clear and undo bring them back too, including any you added in the meantime.
+
+Copies go at the end of the note, or under a heading you choose.
 
 ## Working with it
 
 - **Keyboard:** every action is a command. Assign hotkeys in *Settings → Hotkeys* (search "Checkbox Actions"). Suggested: `Cmd+Opt+X` done, `Cmd+.` schedule, `Cmd+Shift+.` postpone, `Cmd+Shift+,` unschedule, `Cmd+Opt+-` cancel.
 - **Mouse:** clicking `[ ]` / `[x]` toggles done. Clicking any other state, right-clicking, or Option-clicking a checkbox opens the actions menu.
 - **Mobile:** tapping a checkbox opens the actions menu.
-- **Bulk:** select several lines and run an action. Only open tasks change, so *select all → Postpone* rolls every unfinished task forward and leaves done and canceled ones alone.
+- **Bulk:** select several lines and run an action. Subtasks inside the selection move with their task rather than separately. Only open tasks change, so *select all → Postpone* rolls every unfinished task forward and leaves done and canceled ones alone.
 - **Undo:** `Cmd+Z` undoes the whole action, including the changes in other notes. Bulk actions undo in one step.
 
 ## Backlinks
