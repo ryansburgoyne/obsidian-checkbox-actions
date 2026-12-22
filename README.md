@@ -26,6 +26,8 @@ Every action is a toggle: run it again to take it back. Leaving a state undoes i
 
 **Subtasks move with their task, so they never exist in two places.** Open subtasks go wherever the task goes; finished ones (`[x]`, `[-]`) stay where they were done, as a record. Scheduling a weekly task moves its open steps to the day; postponing moves the remaining steps to tomorrow and leaves today's finished ones under today's `[>]`; unscheduling brings the open steps back up to the week. Clear and undo bring them back too, including any you added in the meantime.
 
+**Subtasks can also be acted on individually.** A subtask lands under its parent in the other note, and the parent is created there if it's missing. So you can schedule two steps of a weekly task on different days, and each day shows the task with just that day's step. Clearing the subtask removes the parent again if nothing else is under it.
+
 Copies go at the end of the note, or under a heading you choose.
 
 ## Working with it
