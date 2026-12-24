@@ -36,7 +36,16 @@ const indentOf = (s) => s.match(/^\s*/)[0].length;
 const LINK_RE = /\s*->\s*\[\[[^\]]*\]\]\s*$/;
 const LINK_PARTS_RE = /(\s*)(->)(\s*)(\[\[[^\]]*\]\])\s*$/;
 const stripLink = (s) => s.replace(LINK_RE, '');
-const taskText = (m) => stripLink(m[3].slice(1)).trim();
+// Tasks are matched by how they read, not by their raw Markdown, so linking or bolding part of a
+// task in one note doesn't disconnect it from its counterpart in another.
+const asRead = (s) => s
+  .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, target, alias) => alias || target)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/\*\*|__|~~|==|`/g, '')
+  .replace(/(^|\s)([*_])(\S(?:.*?\S)?)\2(?=\s|$)/g, '$1$3')
+  .replace(/\s+/g, ' ')
+  .trim();
+const taskText = (m) => asRead(stripLink(m[3].slice(1)));
 const linkTo = (sc, d) => ` -> [[${d.format(sc.format).split('/').pop()}]]`;
 
 // Subtasks: open ones go wherever their task goes; finished ones ([x], [-]) stay where they were done.
@@ -589,8 +598,7 @@ module.exports = class CheckboxActions extends Plugin {
       await this.setStatus(f, t, ' ', '.', this.settings.links ? linkTo(ctx.scope, ctx.date) : undefined);
       return { found: null, children: kids };
     } else if ((t.prev === 'x' || t.prev === '-') && ctx.coarser && this.settings.syncDone) {
-      const f = this.fileFor(ctx.coarser, ctx.date);
-      if (f) await this.setStatus(f, t, t.prev, '.');
+      for (const { f } of await this.sources(ctx, t)) await this.setStatus(f, t, t.prev, '.');
     }
     return none;
   }
@@ -620,10 +628,38 @@ module.exports = class CheckboxActions extends Plugin {
     }
     // Done and canceled carry up to the task this one was scheduled from.
     if ((n === 'x' || n === '-') && ctx.coarser && this.settings.syncDone) {
-      const f = this.fileFor(ctx.coarser, ctx.date);
-      if (f && !(await this.openElsewhere(ctx, t, f))) await this.setStatus(f, t, '.', n);
+      for (const { f, at } of await this.sources(ctx, t)) {
+        if (!(await this.openElsewhere(at, t, f))) await this.setStatus(f, t, '.', n);
+      }
     }
     return null;
+  }
+
+  // The enclosing notes a task may have been scheduled from: this period's, plus those of the earlier
+  // periods it was postponed from (a task can be postponed out of the week it was scheduled in).
+  async sources(ctx, t) {
+    const name = (d) => d.format(ctx.scope.format).split('/').pop();
+    const out = [];
+    const seen = new Set();
+    let at = ctx;
+    while (at) {
+      const f = this.fileFor(ctx.coarser, at.date);
+      if (f && !seen.has(f.path)) { seen.add(f.path); out.push({ f, at }); }
+      // Step back to the period that postponed the task to this one (up to 3 back, for skipped weekends).
+      let prev = null;
+      for (let k = 1; k <= 3 && !prev; k++) {
+        const date = at.date.clone().subtract(k, ctx.scope.unit);
+        const file = this.fileFor(ctx.scope, date);
+        if (!file) continue;
+        const lines = (await this.app.vault.read(file)).split('\n');
+        const i = findTask(lines, t, ['>']);
+        if (i < 0) continue;
+        const to = linkTarget(lines[i]) || name(this.nextPeriod(Object.assign({}, ctx, { date })));
+        if (to === name(at.date)) prev = Object.assign({}, ctx, { date });
+      }
+      at = prev;
+    }
+    return out;
   }
 
   // Is the enclosing note's [.] for this task about a different day, where the task is still open?
