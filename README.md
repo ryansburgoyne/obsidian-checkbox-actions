@@ -11,6 +11,8 @@ A checkbox vocabulary for [Periodic Notes](https://github.com/liamcain/obsidian-
 - [x] Done
 ```
 
+The marks come from a paper system. The dot is the only temporary one: on paper, you can draw an x, an arrow or a dash right over it. The others are final. So a dot always means "not settled yet", and by the end of a week there should be none left in it.
+
 ## What each action does
 
 | Action | Marker | Side effect |
