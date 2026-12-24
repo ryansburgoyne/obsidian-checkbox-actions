@@ -15,7 +15,7 @@ A checkbox vocabulary for [Periodic Notes](https://github.com/liamcain/obsidian-
 
 | Action | Marker | Side effect |
 | --- | --- | --- |
-| **Done** | `[x]` | If the task came from the week, the week's `[.]` becomes `[x]` too, even if it was postponed along the way, into another week included. |
+| **Done** | `[x]` | If the task came from the week, the week's `[.]` becomes `[x]` too. |
 | **Schedule** | `[.]` | Copies the task into the enclosed period: a weekly task goes to today (or the week's first day), a monthly task to this week. **Schedule to…** lets you pick the day. In a daily note, `[.]` is just a marker meaning "working on it". |
 | **Postpone** | `[>]` | Copies the task into the next period of the same kind: tomorrow, next week, next month. |
 | **Unschedule** | `[<]` | Sends a task back up: the enclosing week's `[.]` becomes `[ ]` again (or the task is added to the week if it wasn't there). |
@@ -70,7 +70,7 @@ Or install with [BRAT](https://github.com/TfTHacker/obsidian42-brat) using this 
 
 ## Notes
 
-- Tasks are matched across notes by how they read, ignoring the backlink, links and formatting, so turning part of a task into a link is fine. If you reword a copy, its undo and sync stop applying to it — harmlessly.
+- Tasks are matched across notes by their text (ignoring the backlink). If you reword a copy, its undo and sync stop applying to it — harmlessly.
 - `Cmd+Z` replays side effects only in the editor where you ran the action, while that note stays open.
 - In Reading view there's no editor to act in, so the plugin disables clicks on `[.]`, `[>]` and `[<]` there to keep notes in sync.
 
