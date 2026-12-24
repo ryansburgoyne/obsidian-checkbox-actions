@@ -68,6 +68,11 @@ const subtreeEnd = (lines, i) => {
   while (j < lines.length && lines[j].trim() && indentOf(lines[j]) > ind) j++;
   return j;
 };
+// Internal state for a daily task postponed past the end of its week. It's written as [<], because
+// the day hands it back to its week; the week postpones it, and the next week schedules it.
+const CARRIED = '»';
+const marker = (state) => (state === CARRIED ? '<' : state);
+
 const indentStr = (l) => l.match(/^\s*/)[0];
 
 // The tasks enclosing line `i`, outermost first, and the indent that nests each under its encloser.
@@ -279,7 +284,7 @@ module.exports = class CheckboxActions extends Plugin {
     if (!children.length || !view) return;
     const doc = view.state.doc;
     const lines = doc.toString().split('\n');
-    const i = findTask(lines, t, [status]);
+    const i = findTask(lines, t, [marker(status)]);
     if (i < 0) return;
     const next = withKids(lines, i, children, !!ctx.finer);
     const end = subtreeEnd(lines, i);
@@ -293,7 +298,7 @@ module.exports = class CheckboxActions extends Plugin {
 
   // Does a task entering state `n` in this note go to another one?
   moves(ctx, n) {
-    return !!ctx && ((n === '.' && !!ctx.finer) || n === '>' || (n === '<' && !!ctx.coarser));
+    return !!ctx && ((n === '.' && !!ctx.finer) || n === '>' || n === CARRIED || (n === '<' && !!ctx.coarser));
   }
 
   // ---------- clicks and menu ----------
@@ -419,6 +424,16 @@ module.exports = class CheckboxActions extends Plugin {
     }
     if (!tasks.length) { new Notice('No task here'); return; }
 
+    // A postponed task never crosses into another week directly.
+    if (this.leavesWeek(ctx)) {
+      if (target === '>') target = CARRIED;
+      const f = this.fileFor(ctx.coarser, ctx.date);
+      const week = f ? (await this.app.vault.read(f)).split('\n') : [];
+      for (const t of tasks) {
+        if (t.prev === '<' && findTask(week, t, [' ', '.']) < 0 && findTask(week, t, ['>']) >= 0) t.prev = CARRIED;
+      }
+    }
+
     let changes;
     if (target === ' ') {
       // Clear: everything that isn't open goes back to [ ].
@@ -519,7 +534,7 @@ module.exports = class CheckboxActions extends Plugin {
     if (!ctx || !this.settings.links) return '';
     if (n === '.' && ctx.finer && when) return linkTo(ctx.finer, when);
     if (n === '>') return linkTo(ctx.scope, this.nextPeriod(ctx));
-    if (n === '<' && ctx.coarser) return linkTo(ctx.coarser, ctx.date);
+    if ((n === '<' || n === CARRIED) && ctx.coarser) return linkTo(ctx.coarser, ctx.date);
     return '';
   }
 
@@ -531,8 +546,8 @@ module.exports = class CheckboxActions extends Plugin {
       const t = c.t;
       if (editor.getLine(t.line) !== t.parentLine) throw new Error('The note changed while acting on it; try again');
       // Marker and link.
-      const tail = c.next + stripLink(t.rest) + this.linkFor(ctx, c.next, when);
-      if (tail !== t.prev + t.rest) specs.push({ from: start(t.line) + t.ch, to: endOf(t.line), insert: tail });
+      const tail = marker(c.next) + stripLink(t.rest) + this.linkFor(ctx, c.next, when);
+      if (tail !== marker(t.prev) + t.rest) specs.push({ from: start(t.line) + t.ch, to: endOf(t.line), insert: tail });
       // Subtasks: drop the ones leaving with the task, merge in the ones coming back.
       const own = t.kids.map((l) => l.slice(Math.min(indentOf(t.parentLine), indentOf(l))));
       const stay = own.filter((_, i) => !c.movedOut.some((g) => i >= g.start && i < g.end));
@@ -579,6 +594,18 @@ module.exports = class CheckboxActions extends Plugin {
       const f = this.fileFor(ctx.scope, this.nextPeriod(ctx));
       const kids = f && await this.removeOpen(f, t);
       if (kids) return { found: null, children: kids };
+    } else if (t.prev === CARRIED) {
+      // Take it back from the next week (from its day, or the week itself if it was unscheduled since).
+      const next = this.nextPeriod(ctx);
+      const day = this.fileFor(ctx.scope, next);
+      const week = this.fileFor(ctx.coarser, next);
+      let kids = day && await this.removeOpen(day, t);
+      const rest = week && await this.removeOpen(week, t, kids ? ['.', ' '] : [' ']);
+      if (!kids && !rest) return none; // already finished there, or moved on: leave it be
+      kids = mergeKids(kids || [], rest || [], !!ctx.finer);
+      const f = this.fileFor(ctx.coarser, ctx.date);
+      if (f) await this.setStatus(f, t, '>', '.', this.settings.links ? linkTo(ctx.scope, ctx.date) : '');
+      return { found: null, children: kids };
     } else if (t.prev === '<' && ctx.coarser) {
       const f = this.fileFor(ctx.coarser, ctx.date);
       if (!f) return none;
@@ -609,6 +636,7 @@ module.exports = class CheckboxActions extends Plugin {
       await this.copyTo(ctx.scope, d, t, children);
       return { msg: `Postponed → ${label(ctx.scope, d)}` };
     }
+    if (n === CARRIED) return this.carryToNextWeek(ctx, t, children);
     if (n === '<') {
       if (!ctx.coarser) return { msg: 'Nothing encloses this note, so only the marker changed' };
       const f = await this.ensureFile(ctx.coarser, ctx.date);
@@ -624,6 +652,42 @@ module.exports = class CheckboxActions extends Plugin {
       if (f && !(await this.openElsewhere(ctx, t, f))) await this.setStatus(f, t, '.', n);
     }
     return null;
+  }
+
+  // Would postponing from this daily note land in a different week?
+  leavesWeek(ctx) {
+    return !!ctx && ctx.scope.key === 'day' && !!ctx.coarser && ctx.coarser.key === 'week'
+      && this.pathFor(ctx.coarser, this.nextPeriod(ctx)) !== this.pathFor(ctx.coarser, ctx.date);
+  }
+
+  // Postpone a daily task past the end of its week: unschedule it to this week, postpone it there to
+  // the next week, and schedule it from there.
+  async carryToNextWeek(ctx, t, children) {
+    const wk = ctx.coarser;
+    const next = this.nextPeriod(ctx);
+    const link = (sc, d) => (this.settings.links ? linkTo(sc, d) : '');
+    let kids = children;
+
+    // This week: [>] to the next one, along with any open subtasks still there.
+    const f = await this.ensureFile(wk, ctx.date);
+    if (!(await this.openElsewhere(ctx, t, f))) {
+      if (findTask((await this.app.vault.read(f)).split('\n'), t, [' ', '.', '>', 'x', '-', '<']) < 0) {
+        await this.copyTo(wk, ctx.date, t);
+      }
+      kids = mergeKids(kids, (await this.takeChildren(f, t, wk)).map(asOpen), false);
+      if (!(await this.setStatus(f, t, '.', '>', link(wk, next)))) await this.setStatus(f, t, ' ', '>', link(wk, next));
+    }
+
+    // Next week: [.] on the day.
+    const g = await this.ensureFile(wk, next);
+    if (findTask((await this.app.vault.read(g)).split('\n'), t, ['.']) < 0) {
+      await this.copyTo(wk, next, t);
+      kids = mergeKids(kids, await this.takeChildren(g, t, wk), false);
+      await this.setStatus(g, t, ' ', '.', link(ctx.scope, next));
+    }
+    await this.copyTo(ctx.scope, next, t, kids);
+    const label = (sc, d) => d.format(sc.format).split('/').pop();
+    return { msg: `Postponed → ${label(ctx.scope, next)}, through ${label(wk, next)}` };
   }
 
   // Is the enclosing note's [.] for this task about a different day, where the task is still open?
@@ -851,11 +915,11 @@ module.exports = class CheckboxActions extends Plugin {
 
   // Remove an untouched (still open) copy of a task with its subtree. Returns its subtasks
   // (dedented), or null if there was no open copy.
-  async removeOpen(f, t) {
+  async removeOpen(f, t, statuses = [' ']) {
     let kids = null;
     await this.process(f, (data) => {
       const lines = data.split('\n');
-      let i = findTask(lines, t, [' ']);
+      let i = findTask(lines, t, statuses);
       if (i < 0) return data;
       const nested = ancestorsAt((l) => lines[l], i).anc.length > 0;
       const j = subtreeEnd(lines, i);
